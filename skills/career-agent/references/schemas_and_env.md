@@ -18,7 +18,11 @@ Key optional fields used across agents:
 
 - `GEMINI_API_KEY` or `GOOGLE_API_KEY`: enables Gemini Developer API
 - `GOOGLE_CLOUD_PROJECT` + `GOOGLE_CLOUD_LOCATION`: enables Vertex AI fallback
-- `TAVILY_API_KEY`: enables live job search & certification price verification
+- `ENABLE_PUBLIC_JOB_APIS`: `"true"` enables scraping-free zero-key JSON job feeds (Remotive + Arbeitnow)
+- `ATS_GREENHOUSE_TOKENS` / `ATS_LEVER_SLUGS`: comma-separated company board identifiers for direct ATS JSON feeds (prefix Lever EU slugs with `eu:`)
+- `FRANCE_TRAVAIL_CLIENT_ID` + `FRANCE_TRAVAIL_CLIENT_SECRET`: enables France Travail Offres d'emploi v2 Open Data API
+- `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` (+ `ADZUNA_COUNTRY`): enables Adzuna multi-country job search API
+- `TAVILY_API_KEY`: enables live certification price verification & web fallback for job offers
 - Model overrides: `LLM_MODEL_DEFAULT`, `LLM_MODEL_ROLE_SUGGEST`, `LLM_MODEL_ROADMAP`, `LLM_MODEL_DIAGNOSTIC`, `LLM_MODEL_CV`, `LLM_MODEL_MARKET`
 
 ## Grounding & Trust Flags in Outputs

@@ -69,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--location", type=str, help="Optional location filter for job search.")
     parser.add_argument("--tone", type=str, default="professional", help="CV tone: professional|concise|technical|executive.")
     parser.add_argument("--no-cv-gen", action="store_true", help="Skip CV generation inside pipeline mode.")
+    parser.add_argument("--live-jobs", action="store_true", help="Enable scraping-free public job JSON APIs (Remotive, Arbeitnow, configured ATS) without requiring Tavily.")
     parser.add_argument("--mock", action="store_true", help="Force deterministic offline mock mode regardless of env vars.")
     parser.add_argument("--repo-root", type=str, help="Optional path to a local CareerAgent checkout.")
     parser.add_argument("--output", type=Path, help="Optional output file path to save the resulting JSON atomically.")
@@ -104,7 +105,10 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
 
         runtime = CareerAgentRuntime(
             ai=AIClient(force_mock=args.mock),
-            search=WebSearchTool(force_mock=args.mock),
+            search=WebSearchTool(
+                force_mock=args.mock,
+                enable_public_apis=True if (args.live_jobs and not args.mock) else None,
+            ),
         )
 
         mode = args.mode

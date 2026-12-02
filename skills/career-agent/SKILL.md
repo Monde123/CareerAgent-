@@ -45,11 +45,20 @@ python skills/career-agent/scripts/run_career_plan.py \
   --mode pipeline \
   --mock
 
-# Live run (uses GEMINI_API_KEY / GOOGLE_CLOUD_PROJECT and TAVILY_API_KEY from environment or .env)
+# Live job opportunities via scraping-free public JSON APIs (no Tavily key required)
+python skills/career-agent/scripts/run_career_plan.py \
+  --profile skills/career-agent/examples/sample_profile.json \
+  --mode opportunities \
+  --role "Data Analyst" \
+  --location "Remote" \
+  --live-jobs
+
+# Full live run (uses GEMINI_API_KEY / GOOGLE_CLOUD_PROJECT, public job APIs, and TAVILY_API_KEY)
 python skills/career-agent/scripts/run_career_plan.py \
   --profile path/to/profile.json \
   --cv path/to/cv.txt \
   --mode pipeline \
+  --live-jobs \
   --output outputs/career_plan.json
 ```
 

@@ -26,7 +26,8 @@ flowchart LR
 | Safeguard | Mechanism | Implementation |
 |---|---|---|
 | **Strict Schema Validation & Repair** | Every LLM output passes Pydantic v2 bounds (`min_length`, HTTP/HTTPS URLs, finite confidence, roadmap schedule coherence). Validation errors are fed back to the model separately from network retries. | [`career_agent/schemas.py`](career_agent/schemas.py), [`career_agent/ai_client.py`](career_agent/ai_client.py) |
-| **Deterministic URL Grounding** | `find_opportunities()` short-circuits without calling the LLM if search fails/is empty, and strips any URL not verbatim in Tavily results into `_dropped_ungrounded_urls`. | [`career_agent/agent.py`](career_agent/agent.py) |
+| **Deterministic URL Grounding** | `find_opportunities()` short-circuits without calling the LLM if search fails/is empty, and strips any URL not verbatim in provider results into `_dropped_ungrounded_urls`. | [`career_agent/agent.py`](career_agent/agent.py) |
+| **Scraping-Free Job APIs** | Sources live job offers from official/public JSON feeds (Remotive, Arbeitnow, Greenhouse/Lever ATS, optional France Travail v2 & Adzuna) with caching and rate safety instead of brittle HTML scraping, keeping Tavily for certification pricing & fallback. | [`career_agent/job_providers.py`](career_agent/job_providers.py), [`career_agent/search_tool.py`](career_agent/search_tool.py) |
 | **Clear Mock vs Live Signaling** | Mock results are explicitly prefixed `[MOCK]` and flagged via `_search_was_mock`, `is_mock`, and `status`. `force_mock=True` overrides ambient keys. | [`career_agent/ai_client.py`](career_agent/ai_client.py), [`career_agent/search_tool.py`](career_agent/search_tool.py) |
 | **Fact-Locked CV & Forensic Audit** | `analyze_cv()` requires verbatim `evidence` for every extracted skill and rejects raw PDF binaries or payloads `> 50,000` chars. `write_cv()` appends `(verify)` instead of inventing employers or metrics. | [`career_agent/prompts.py`](career_agent/prompts.py), [`career_agent/agent.py`](career_agent/agent.py) |
 | **Prompt Injection Containment** | User profiles, CV text, and search snippets are wrapped inside `<USER_PROFILE>`, `<CV_TEXT>`, and `<SEARCH_RESULTS>` boundaries with passive-data framing. | [`career_agent/prompts.py`](career_agent/prompts.py) |
@@ -88,7 +89,11 @@ Copy `.env.example` to `.env` (loaded automatically by `career-agent` and `caree
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Gemini Developer API authentication (simplest live setup) | Unset (mock mode) |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud Vertex AI project ID (fallback if no `GEMINI_API_KEY`) | Unset |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region | `global` |
-| `TAVILY_API_KEY` | Live web search for job offers & certification pricing | Unset (mock mode) |
+| `ENABLE_PUBLIC_JOB_APIS` | Enable zero-key structured job feeds (`Remotive`, `Arbeitnow`) | `false` (`true` in `.env.example`) |
+| `ATS_GREENHOUSE_TOKENS` / `ATS_LEVER_SLUGS` | Direct company ATS JSON feeds (`boards-api.greenhouse.io`, `api.lever.co`, `eu:slug`) | Unset |
+| `FRANCE_TRAVAIL_CLIENT_ID` / `_SECRET` | Official France Travail Open Data API v2 OAuth2 credentials | Unset |
+| `ADZUNA_APP_ID` / `_KEY` / `ADZUNA_COUNTRY` | Adzuna job search API credentials (evaluation/personal; commercial license for paid SaaS) | Unset (`fr`) |
+| `TAVILY_API_KEY` | Live web search for certification pricing & fallback job search | Unset (mock mode) |
 | `USE_REAL_GENAI` | Enable live AI in `career-agent-demo` (`true`/`false`) | `false` |
 | `LLM_MODEL_ROLE_SUGGEST` | Model for `suggest_roles` | `gemini-2.5-pro` |
 | `LLM_MODEL_ROADMAP` | Model for `make_roadmap` | `gemini-2.5-pro` |
@@ -198,7 +203,8 @@ pytest -m best_case -v
 career_agent/
   agent.py          # CareerAgentRuntime (6-agent orchestrator + URL/price grounding)
   ai_client.py      # Gemini / Vertex AI client, model routing, separated retries, telemetry
-  search_tool.py    # Tavily client, TTL cache, transient retries, structured SearchResponse
+  job_providers.py  # Scraping-free official & ATS JSON job providers (Remotive, Arbeitnow, GH/Lever, FT, Adzuna)
+  search_tool.py    # Structured job routing + Tavily web search, TTL cache, transient retries
   prompts.py        # XML-delimited specialist prompts with anti-injection rules
   schemas.py        # Strict Pydantic v2 output validation schemas
   surveys.py        # 10-question baseline survey with bounded integer inputs
