@@ -326,6 +326,8 @@ class CareerAgentRuntime:
                 "_search_was_mock": False,
                 "_search_cached": False,
                 "_dropped_ungrounded_urls": [],
+                "providers_used": search_resp.providers_used,
+                "provider_warnings": search_resp.provider_errors,
                 "search_error": search_resp.error,
                 "status": "error",
             }
@@ -333,13 +335,15 @@ class CareerAgentRuntime:
         if not search_resp.results:
             return {
                 "opportunities_summary": (
-                    f"Aucune offre trouvée dans les résultats web pour '{clean_role}'."
+                    f"Aucune offre trouvée dans les résultats pour '{clean_role}'."
                 ),
                 "opportunities": [],
                 "sources_used": [],
                 "_search_was_mock": search_resp.is_mock,
                 "_search_cached": search_resp.cached,
                 "_dropped_ungrounded_urls": [],
+                "providers_used": search_resp.providers_used,
+                "provider_warnings": search_resp.provider_errors,
                 "search_error": None,
                 "status": "mock" if search_resp.is_mock else "empty",
             }
@@ -387,6 +391,8 @@ class CareerAgentRuntime:
 
         out["_search_was_mock"] = search_resp.is_mock
         out["_search_cached"] = search_resp.cached
+        out["providers_used"] = search_resp.providers_used
+        out["provider_warnings"] = search_resp.provider_errors
         out["search_error"] = None
         out["status"] = "mock" if search_resp.is_mock else "ok"
         return out

@@ -19,7 +19,8 @@ def main() -> None:
     if load_dotenv is not None:
         load_dotenv()
     use_real_ai = os.getenv("USE_REAL_GENAI", "false").strip().lower() in ("1", "true", "yes")
-    use_real_search = bool((os.getenv("TAVILY_API_KEY") or "").strip())
+    use_public_jobs = os.getenv("ENABLE_PUBLIC_JOB_APIS", "false").strip().lower() in ("1", "true", "yes")
+    use_real_search = bool((os.getenv("TAVILY_API_KEY") or "").strip()) or use_public_jobs
     demo_flow(use_real_model=use_real_ai, use_real_search=use_real_search)
 
 
