@@ -1,0 +1,22 @@
+{
+  "learner_id": "sample_public_01",
+  "name": "Alex Rivera",
+  "experience_summary": "2 years in operations support automating Excel reports and writing basic SQL queries.",
+  "skills": ["Excel", "SQL", "Python"],
+  "availability_hours_per_week": 8,
+  "career_goal": "Transition to Junior Analytics Engineer or Data Analyst within 6 months",
+  "privacy_consent": true,
+  "potential_career_fields": ["Data Analysis", "Analytics Engineering"],
+  "certification_budget_usd": 200,
+  "location_preference": "Remote",
+  "risk_tolerance": "Moderate",
+  "work_style_preference": "Technical",
+  "english_level": "B2",
+  "learning_format_preference": "Projects",
+  "skill_levels": {
+    "Excel": "avancé",
+    "SQL": "intermédiaire",
+    "Python": "débutant"
+  },
+  "diagnostic_notes": "Looking for practical portfolio projects; prefers free or low-cost certifications under $200/year."
+}
