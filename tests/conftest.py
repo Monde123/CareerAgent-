@@ -24,6 +24,14 @@ def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_MODEL_CV",
         "LLM_MODEL_DIAGNOSTIC",
         "LLM_MODEL_MARKET",
+        "ENABLE_PUBLIC_JOB_APIS",
+        "ATS_GREENHOUSE_TOKENS",
+        "ATS_LEVER_SLUGS",
+        "FRANCE_TRAVAIL_CLIENT_ID",
+        "FRANCE_TRAVAIL_CLIENT_SECRET",
+        "ADZUNA_APP_ID",
+        "ADZUNA_APP_KEY",
+        "ADZUNA_COUNTRY",
     ]
     for name in vars_to_clear:
         monkeypatch.delenv(name, raising=False)
