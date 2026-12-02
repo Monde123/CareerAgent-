@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "career-agent"
+version = "0.3.0"
+description = "Schema-validated multi-role career advisor with grounded web search, forensic CV auditing, and fact-locked CV generation."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Moses (Monde123)" }
+]
+keywords = ["ai-agents", "career", "cv", "roadmap", "gemini", "tavily", "pydantic"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+  "pydantic>=2.0,<3.0",
+  "email-validator>=2.0",
+  "requests>=2.31",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+gemini = ["google-genai>=1.0"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+career-agent = "career_agent.interactive:main"
+career-agent-demo = "career_agent.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Monde123/CareerAgent-"
+Issues = "https://github.com/Monde123/CareerAgent-/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["career_agent*"]
