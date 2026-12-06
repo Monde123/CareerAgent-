@@ -11,7 +11,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
-import requests
+from career_agent.config import (
+    CustomJsonSourceConfig,
+    DataSourcesConfig,
+    resolve_env_placeholders,
+)
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WORD_RE = re.compile(r"[a-z0-9+#.]{2,}", re.IGNORECASE)
@@ -182,6 +186,7 @@ class RemotiveJobProvider(_FeedCacheMixin):
     def __init__(
         self,
         *,
+        api_url: str = REMOTIVE_API_URL,
         session: Optional[Any] = None,
         timeout: int = 15,
         cache_ttl_seconds: int = 21_600,
@@ -194,6 +199,7 @@ class RemotiveJobProvider(_FeedCacheMixin):
             cache_ttl_seconds=cache_ttl_seconds,
             clock_fn=clock_fn,
         )
+        self.api_url = api_url
         self.min_request_interval_seconds = max(0.0, float(min_request_interval_seconds))
         self._last_fetch_ts: Optional[float] = None
 
@@ -210,7 +216,7 @@ class RemotiveJobProvider(_FeedCacheMixin):
             ):
                 raise RuntimeError("Remotive client-side throttle active (max 2 req/min)")
             self._last_fetch_ts = now
-            resp = self.session.get(REMOTIVE_API_URL, timeout=self.timeout)
+            resp = self.session.get(self.api_url, timeout=self.timeout)
             resp.raise_for_status()
             payload = resp.json()
             if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
@@ -258,6 +264,7 @@ class ArbeitnowJobProvider(_FeedCacheMixin):
     def __init__(
         self,
         *,
+        api_url: str = ARBEITNOW_API_URL,
         session: Optional[Any] = None,
         timeout: int = 15,
         cache_ttl_seconds: int = 3600,
@@ -269,6 +276,7 @@ class ArbeitnowJobProvider(_FeedCacheMixin):
             cache_ttl_seconds=cache_ttl_seconds,
             clock_fn=clock_fn,
         )
+        self.api_url = api_url
 
     def search(self, role: str, location: Optional[str] = None, max_results: int = 5) -> Tuple[List[Dict[str, Any]], bool]:
         cached_jobs = self._get_cached_feed("arbeitnow_p1")
@@ -276,7 +284,7 @@ class ArbeitnowJobProvider(_FeedCacheMixin):
         jobs = cached_jobs
 
         if jobs is None:
-            resp = self.session.get(ARBEITNOW_API_URL, timeout=self.timeout)
+            resp = self.session.get(self.api_url, timeout=self.timeout)
             resp.raise_for_status()
             payload = resp.json()
             if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
@@ -327,6 +335,9 @@ class ATSBoardJobProvider(_FeedCacheMixin):
         *,
         greenhouse_tokens: Optional[List[str]] = None,
         lever_slugs: Optional[List[str]] = None,
+        greenhouse_url_template: str = GREENHOUSE_BOARD_URL,
+        lever_url_template: str = LEVER_POSTINGS_URL,
+        lever_eu_url_template: str = LEVER_EU_POSTINGS_URL,
         session: Optional[Any] = None,
         timeout: int = 15,
         cache_ttl_seconds: int = 1800,
@@ -338,6 +349,9 @@ class ATSBoardJobProvider(_FeedCacheMixin):
             cache_ttl_seconds=cache_ttl_seconds,
             clock_fn=clock_fn,
         )
+        self.greenhouse_url_template = greenhouse_url_template
+        self.lever_url_template = lever_url_template
+        self.lever_eu_url_template = lever_eu_url_template
         self.greenhouse_tokens = (
             greenhouse_tokens
             if greenhouse_tokens is not None
@@ -358,7 +372,7 @@ class ATSBoardJobProvider(_FeedCacheMixin):
         cached = self._get_cached_feed(cache_key)
         if cached is not None:
             return cached, True
-        url = GREENHOUSE_BOARD_URL.format(token=quote(token, safe=""))
+        url = self.greenhouse_url_template.format(token=quote(token, safe=""))
         resp = self.session.get(url, params={"content": "true"}, timeout=self.timeout)
         resp.raise_for_status()
         payload = resp.json()
@@ -391,7 +405,7 @@ class ATSBoardJobProvider(_FeedCacheMixin):
         cached = self._get_cached_feed(cache_key)
         if cached is not None:
             return cached, True
-        template = LEVER_EU_POSTINGS_URL if is_eu else LEVER_POSTINGS_URL
+        template = self.lever_eu_url_template if is_eu else self.lever_url_template
         url = template.format(slug=quote(slug, safe=""))
         resp = self.session.get(url, params={"mode": "json"}, timeout=self.timeout)
         resp.raise_for_status()
@@ -487,11 +501,15 @@ class FranceTravailJobProvider(_FeedCacheMixin):
         *,
         client_id: Optional[str] = None,
         client_secret: Optional[str] = None,
+        token_url: str = FRANCE_TRAVAIL_TOKEN_URL,
+        search_url: str = FRANCE_TRAVAIL_SEARCH_URL,
         session: Optional[Any] = None,
         timeout: int = 15,
         clock_fn: Optional[Callable[[], float]] = None,
     ):
         super().__init__(session=session, timeout=timeout, cache_ttl_seconds=600, clock_fn=clock_fn)
+        self.token_url = token_url
+        self.search_url = search_url
         self.client_id = _clean_env(client_id) or _clean_env(os.getenv("FRANCE_TRAVAIL_CLIENT_ID"))
         self.client_secret = _clean_env(client_secret) or _clean_env(os.getenv("FRANCE_TRAVAIL_CLIENT_SECRET"))
         self._access_token: Optional[str] = None
@@ -507,7 +525,7 @@ class FranceTravailJobProvider(_FeedCacheMixin):
             return self._access_token
 
         resp = self.session.post(
-            FRANCE_TRAVAIL_TOKEN_URL,
+            self.token_url,
             data={
                 "grant_type": "client_credentials",
                 "client_id": self.client_id,
@@ -543,7 +561,7 @@ class FranceTravailJobProvider(_FeedCacheMixin):
             "range": f"0-{max(0, max_results - 1)}",
         }
         resp = self.session.get(
-            FRANCE_TRAVAIL_SEARCH_URL,
+            self.search_url,
             params=params,
             headers={"Authorization": f"Bearer {token}"},
             timeout=self.timeout,
@@ -595,11 +613,13 @@ class AdzunaJobProvider(_FeedCacheMixin):
         app_id: Optional[str] = None,
         app_key: Optional[str] = None,
         country: Optional[str] = None,
+        url_template: str = ADZUNA_SEARCH_URL,
         session: Optional[Any] = None,
         timeout: int = 15,
         clock_fn: Optional[Callable[[], float]] = None,
     ):
         super().__init__(session=session, timeout=timeout, cache_ttl_seconds=900, clock_fn=clock_fn)
+        self.url_template = url_template
         self.app_id = _clean_env(app_id) or _clean_env(os.getenv("ADZUNA_APP_ID"))
         self.app_key = _clean_env(app_key) or _clean_env(os.getenv("ADZUNA_APP_KEY"))
         self.default_country = (_clean_env(country) or _clean_env(os.getenv("ADZUNA_COUNTRY")) or "fr").lower()
@@ -641,7 +661,7 @@ class AdzunaJobProvider(_FeedCacheMixin):
         if location and location.strip() and not any(h in location.lower() for h in _REMOTE_HINTS):
             params["where"] = location.strip()
 
-        url = ADZUNA_SEARCH_URL.format(country=country)
+        url = self.url_template.format(country=country)
         resp = self.session.get(url, params=params, timeout=self.timeout)
         resp.raise_for_status()
         payload = resp.json()
@@ -671,6 +691,114 @@ class AdzunaJobProvider(_FeedCacheMixin):
         return results, False
 
 
+def _extract_nested_path(payload: Any, path: Optional[str]) -> Any:
+    """Resolve a dot-separated path (e.g. 'data.jobs') inside a nested dict."""
+    if not path:
+        return payload
+    current = payload
+    for part in path.split("."):
+        if isinstance(current, dict):
+            current = current.get(part)
+        else:
+            return None
+    return current
+
+
+class CustomJsonJobProvider(_FeedCacheMixin):
+    """User-configurable JSON job API provider driven by CustomJsonSourceConfig."""
+
+    def __init__(
+        self,
+        source_config: CustomJsonSourceConfig,
+        *,
+        session: Optional[Any] = None,
+        timeout: int = 15,
+        cache_ttl_seconds: int = 900,
+        clock_fn: Optional[Callable[[], float]] = None,
+    ):
+        super().__init__(
+            session=session,
+            timeout=timeout,
+            cache_ttl_seconds=cache_ttl_seconds,
+            clock_fn=clock_fn,
+        )
+        self.config = source_config
+        self.name = source_config.name
+
+    def search(
+        self, role: str, location: Optional[str] = None, max_results: int = 5
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        if not self.config.enabled:
+            return [], False
+
+        cache_key = f"custom:{self.name}:{role.lower()}:{(location or '').lower()}:{max_results}"
+        cached = self._get_cached_feed(cache_key)
+        if cached is not None:
+            return cached, True
+
+        headers = {
+            k: resolve_env_placeholders(v)
+            for k, v in self.config.headers.items()
+            if resolve_env_placeholders(v)
+        }
+        query_text = f"{role} {location}".strip() if location else role.strip()
+        params = {self.config.query_param: query_text} if self.config.query_param else None
+
+        if self.config.method == "POST":
+            resp = self.session.post(
+                self.config.url, json=params, headers=headers or None, timeout=self.timeout
+            )
+        else:
+            resp = self.session.get(
+                self.config.url, params=params, headers=headers or None, timeout=self.timeout
+            )
+        resp.raise_for_status()
+        payload = resp.json()
+
+        raw_items = _extract_nested_path(payload, self.config.items_path)
+        if not isinstance(raw_items, list):
+            raise ValueError(f"Custom source {self.name!r} did not yield a JSON list")
+
+        fmap = self.config.field_map
+        scored: List[Tuple[int, Dict[str, Any]]] = []
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                continue
+            title = str(_extract_nested_path(raw, fmap.get("title", "title")) or "")
+            url = str(_extract_nested_path(raw, fmap.get("url", "url")) or "")
+            company = str(_extract_nested_path(raw, fmap.get("company", "company")) or self.name)
+            job_loc = str(_extract_nested_path(raw, fmap.get("location", "location")) or "")
+            desc = str(_extract_nested_path(raw, fmap.get("description", "description")) or "")
+            published = _extract_nested_path(raw, fmap.get("published_at", "published_at"))
+
+            score = _score_and_match_job(
+                title=title,
+                description=desc,
+                job_location=job_loc,
+                is_remote="remote" in job_loc.lower(),
+                role=role,
+                location=location,
+            )
+            if score <= 0:
+                continue
+            entry = _build_job_entry(
+                title=title,
+                url=url,
+                company=company,
+                location=job_loc,
+                source=self.name,
+                description=desc,
+                published_at=str(published) if published is not None else None,
+            )
+            if entry:
+                scored.append((score, entry))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        results = [item for _, item in scored[:max_results]]
+        self._set_cached_feed(cache_key, results)
+        return results, False
+
+
 class CompositeJobProvider:
     """Aggregates configured scraping-free official & ATS job providers with deduplication."""
 
@@ -680,38 +808,64 @@ class CompositeJobProvider:
         session: Optional[Any] = None,
         timeout: int = 15,
         enable_free_boards: bool = True,
+        data_sources: Optional[DataSourcesConfig] = None,
         remotive: Optional[RemotiveJobProvider] = None,
         arbeitnow: Optional[ArbeitnowJobProvider] = None,
         ats: Optional[ATSBoardJobProvider] = None,
         france_travail: Optional[FranceTravailJobProvider] = None,
         adzuna: Optional[AdzunaJobProvider] = None,
+        custom_providers: Optional[List[CustomJsonJobProvider]] = None,
         clock_fn: Optional[Callable[[], float]] = None,
     ):
         shared_session = session or requests.Session()
+        ds = data_sources or DataSourcesConfig()
+        self.data_sources = ds
         self.enable_free_boards = enable_free_boards
         self.remotive = remotive or RemotiveJobProvider(
-            session=shared_session, timeout=timeout, clock_fn=clock_fn
+            api_url=ds.remotive_url, session=shared_session, timeout=timeout, clock_fn=clock_fn
         )
         self.arbeitnow = arbeitnow or ArbeitnowJobProvider(
-            session=shared_session, timeout=timeout, clock_fn=clock_fn
+            api_url=ds.arbeitnow_url, session=shared_session, timeout=timeout, clock_fn=clock_fn
         )
         self.ats = ats or ATSBoardJobProvider(
-            session=shared_session, timeout=timeout, clock_fn=clock_fn
+            greenhouse_url_template=ds.greenhouse_url_template,
+            lever_url_template=ds.lever_url_template,
+            lever_eu_url_template=ds.lever_eu_url_template,
+            session=shared_session,
+            timeout=timeout,
+            clock_fn=clock_fn,
         )
         self.france_travail = france_travail or FranceTravailJobProvider(
-            session=shared_session, timeout=timeout, clock_fn=clock_fn
+            token_url=ds.france_travail_token_url,
+            search_url=ds.france_travail_search_url,
+            session=shared_session,
+            timeout=timeout,
+            clock_fn=clock_fn,
         )
         self.adzuna = adzuna or AdzunaJobProvider(
-            session=shared_session, timeout=timeout, clock_fn=clock_fn
+            url_template=ds.adzuna_url_template,
+            session=shared_session,
+            timeout=timeout,
+            clock_fn=clock_fn,
+        )
+        self.custom_providers: List[CustomJsonJobProvider] = (
+            custom_providers
+            if custom_providers is not None
+            else [
+                CustomJsonJobProvider(src, session=shared_session, timeout=timeout, clock_fn=clock_fn)
+                for src in ds.custom_sources
+                if src.enabled
+            ]
         )
 
     @property
     def has_configured_sources(self) -> bool:
         return bool(
-            self.enable_free_boards
+            (self.enable_free_boards and (self.data_sources.remotive_enabled or self.data_sources.arbeitnow_enabled))
             or self.ats.is_configured
             or self.france_travail.is_configured
             or self.adzuna.is_configured
+            or self.custom_providers
         )
 
     def search_jobs(
@@ -756,12 +910,24 @@ class CompositeJobProvider:
             errors.extend(board_errs)
 
         if self.enable_free_boards:
-            for provider in (self.remotive, self.arbeitnow):
+            free_list = []
+            if self.data_sources.remotive_enabled:
+                free_list.append(self.remotive)
+            if self.data_sources.arbeitnow_enabled:
+                free_list.append(self.arbeitnow)
+            for provider in free_list:
                 try:
                     items, was_cached = provider.search(role, location=location, max_results=max_results)
                     _collect(provider.name, items, was_cached)
                 except Exception as exc:
                     errors.append(f"{provider.name}: {exc}")
+
+        for custom in self.custom_providers:
+            try:
+                items, was_cached = custom.search(role, location=location, max_results=max_results)
+                _collect(custom.name, items, was_cached)
+            except Exception as exc:
+                errors.append(f"{custom.name}: {exc}")
 
         return JobSearchBatch(
             results=results[:max_results],

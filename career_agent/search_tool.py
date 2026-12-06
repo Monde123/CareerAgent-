@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
+from career_agent.config import DataSourcesConfig
 from career_agent.job_providers import CompositeJobProvider
 
 TAVILY_URL = "https://api.tavily.com/search"
@@ -74,8 +75,11 @@ class WebSearchTool:
         force_mock: bool = False,
         enable_public_apis: Optional[bool] = None,
         job_provider: Optional[CompositeJobProvider] = None,
+        data_sources: Optional[DataSourcesConfig] = None,
     ):
         self.force_mock = force_mock
+        self.data_sources = data_sources or DataSourcesConfig()
+        self.tavily_url = self.data_sources.tavily_url
         self.api_key = None if force_mock else (_clean_key(api_key) or _clean_key(os.getenv("TAVILY_API_KEY")))
         self.is_mock = self.api_key is None
         self.timeout = max(1, int(timeout))
@@ -91,6 +95,8 @@ class WebSearchTool:
         env_public = env_public_raw in {"1", "true", "yes"}
         has_structured_creds = any(_clean_key(os.getenv(k)) for k in _PUBLIC_CRED_ENV_KEYS)
 
+        has_custom_sources = any(s.enabled for s in self.data_sources.custom_sources)
+
         if force_mock:
             self.public_apis_enabled = False
             self.job_provider: Optional[CompositeJobProvider] = None
@@ -102,7 +108,7 @@ class WebSearchTool:
                 self.public_apis_enabled = bool(enable_public_apis)
                 free_boards = bool(enable_public_apis)
             else:
-                self.public_apis_enabled = env_public or has_structured_creds
+                self.public_apis_enabled = env_public or has_structured_creds or has_custom_sources
                 free_boards = env_public
 
             self.job_provider = (
@@ -110,6 +116,7 @@ class WebSearchTool:
                     session=self.session,
                     timeout=self.timeout,
                     enable_free_boards=free_boards,
+                    data_sources=self.data_sources,
                 )
                 if self.public_apis_enabled
                 else None
@@ -167,7 +174,7 @@ class WebSearchTool:
             self.stats.api_calls += 1
             try:
                 resp = self.session.post(
-                    TAVILY_URL,
+                    self.tavily_url,
                     json={
                         "api_key": self.api_key,
                         "query": cleaned_query,
