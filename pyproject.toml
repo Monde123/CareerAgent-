@@ -29,6 +29,7 @@ dependencies = [
   "email-validator>=2.0",
   "requests>=2.31",
   "python-dotenv>=1.0",
+  "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +37,7 @@ gemini = ["google-genai>=1.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
+career = "career_agent.simple_cli:main"
 career-agent = "career_agent.interactive:main"
 career-agent-demo = "career_agent.cli:main"
 

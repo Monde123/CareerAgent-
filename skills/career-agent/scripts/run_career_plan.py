@@ -36,14 +36,9 @@ def _load_json_dict(path: Path) -> Dict[str, Any]:
     return data
 
 
-def _read_cv_file(path: Path, max_bytes: int = 500_000) -> str:
-    if not path.is_file():
-        raise FileNotFoundError(f"CV file not found: {path}")
-    if path.suffix.lower() == ".pdf":
-        raise ValueError("Binary PDF files are not parsed directly; extract plain text to a .txt file first.")
-    if path.stat().st_size > max_bytes:
-        raise ValueError(f"CV file exceeds max allowed size ({max_bytes} bytes).")
-    return path.read_text(encoding="utf-8")
+def _read_cv_file(path: Path, max_chars: int = 50_000) -> str:
+    from career_agent.document_io import extract_cv_text
+    return extract_cv_text(path, max_chars=max_chars)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--live-jobs", action="store_true", help="Enable scraping-free public job JSON APIs (Remotive, Arbeitnow, configured ATS) without requiring Tavily.")
     parser.add_argument("--mock", action="store_true", help="Force deterministic offline mock mode regardless of env vars.")
     parser.add_argument("--repo-root", type=str, help="Optional path to a local CareerAgent checkout.")
+    parser.add_argument("--config", type=Path, help="Optional path to a career_agent.config.json file.")
     parser.add_argument("--output", type=Path, help="Optional output file path to save the resulting JSON atomically.")
     return parser
 
@@ -87,6 +83,7 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     try:
         from career_agent.agent import CareerAgentRuntime
         from career_agent.ai_client import AIClient
+        from career_agent.config import CareerAgentConfig
         from career_agent.search_tool import WebSearchTool
         from career_agent.storage import save_json_atomic
     except ImportError as exc:
@@ -100,15 +97,18 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
         return 2
 
     try:
+        cfg = CareerAgentConfig.from_optional(args.config)
         profile = _load_json_dict(args.profile) if args.profile else None
-        cv_text = _read_cv_file(args.cv) if args.cv else None
+        cv_text = _read_cv_file(args.cv, max_chars=cfg.audits.max_cv_chars) if args.cv else None
 
         runtime = CareerAgentRuntime(
-            ai=AIClient(force_mock=args.mock),
+            ai=AIClient(force_mock=args.mock, model_routing=cfg.models),
             search=WebSearchTool(
                 force_mock=args.mock,
                 enable_public_apis=True if (args.live_jobs and not args.mock) else None,
+                data_sources=cfg.data_sources,
             ),
+            config=cfg,
         )
 
         mode = args.mode

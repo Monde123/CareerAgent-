@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover
 
 from career_agent.agent import CareerAgentRuntime
 from career_agent.ai_client import AIClient
+from career_agent.document_io import extract_cv_text
 from career_agent.models.profile import PostProfile
 from career_agent.search_tool import WebSearchTool
 from career_agent.storage import load_profile, save_career_plan, save_profile
@@ -38,20 +39,8 @@ MAX_CV_FILE_BYTES = 500_000
 
 
 def _read_cv_input(raw_input: str) -> str:
-    """Read plain-text CV from file path (bounded & UTF-8 safe) or return pasted text."""
-    candidate = raw_input.strip()
-    if not candidate:
-        return ""
-    path = Path(candidate)
-    if path.is_file():
-        if path.suffix.lower() == ".pdf":
-            raise ValueError(
-                "Les fichiers PDF binaires ne sont pas lus directement ici ; fournis un .txt ou colle le texte."
-            )
-        if path.stat().st_size > MAX_CV_FILE_BYTES:
-            raise ValueError(f"Fichier CV trop volumineux (> {MAX_CV_FILE_BYTES} octets).")
-        return path.read_text(encoding="utf-8")
-    return candidate
+    """Read CV from .pdf/.docx/.odt/.rtf/.html/.txt/.md or return pasted text."""
+    return extract_cv_text(raw_input, max_file_bytes=MAX_CV_FILE_BYTES)
 
 
 def build_base_profile(existing_path: Optional[Path] = DEFAULT_PROFILE_PATH) -> PostProfile:
@@ -132,9 +121,9 @@ def main() -> None:
     profile_dict = profile.model_dump()
 
     # Optional CV analysis BEFORE diagnostic & role recommendation so extracted skills enrich decisions
-    has_cv = input("\nAs-tu un CV existant à analyser pour enrichir ton profil ? (o/n) ").strip().lower()
+    has_cv = input("\nAs-tu un CV existant à analyser (.pdf, .docx, .odt, .txt, .rtf, .html) ? (o/n) ").strip().lower()
     if has_cv == "o":
-        cv_raw = input("Chemin du fichier texte (.txt) du CV (ou colle le texte directement) : ")
+        cv_raw = input("Chemin du fichier CV (ou colle le texte directement) : ")
         try:
             cv_text = _read_cv_input(cv_raw)
             if cv_text:
@@ -142,8 +131,39 @@ def main() -> None:
                 profile_dict, skills_found = agent.enrich_profile_with_cv(profile_dict, cv_text)
                 profile = PostProfile.model_validate(profile_dict)
                 print(json.dumps(skills_found, indent=2, ensure_ascii=False))
-        except (ValueError, UnicodeDecodeError, OSError) as exc:
+        except (ValueError, UnicodeDecodeError, OSError, RuntimeError) as exc:
             print(f"⚠️  Analyse CV ignorée : {exc}")
+    elif not profile_dict.get("skills"):
+        want_discover = input(
+            "Pas de CV ? Veux-tu répondre à quelques questions précises pour identifier et ajouter tes compétences ? (o/n) "
+        ).strip().lower()
+        if want_discover == "o":
+            print("\n=== Découverte guidée des compétences ===")
+            disc_questions = agent.generate_skill_discovery_questions(
+                profile_dict, target_career=profile_dict.get("career_goal"), num_questions=4
+            )
+            qa_pairs = []
+            for idx, q in enumerate(disc_questions, start=1):
+                ans = input(f"[{idx}/{len(disc_questions)}] {q['question']} ").strip()
+                if ans:
+                    qa_pairs.append({"question": q["question"], "answer": ans})
+            if qa_pairs:
+                profile_dict, discovered = agent.discover_skills_from_answers(profile_dict, qa_pairs)
+                print("Compétences détectées :")
+                print(json.dumps(discovered, indent=2, ensure_ascii=False))
+            extra = input(
+                "Souhaites-tu ajouter d'autres compétences manuellement (séparées par des virgules, sinon Entrée) ? "
+            ).strip()
+            if extra:
+                merged = list(profile_dict.get("skills") or [])
+                seen = {s.lower() for s in merged}
+                for item in extra.split(","):
+                    clean = item.strip()
+                    if clean and clean.lower() not in seen:
+                        merged.append(clean)
+                        seen.add(clean.lower())
+                profile_dict["skills"] = merged
+            profile = PostProfile.model_validate(profile_dict)
 
     profile = run_diagnostic(agent, profile)
     profile_dict = profile.model_dump()
