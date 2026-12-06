@@ -1,8 +1,29 @@
-# CareerAgent
+<p align="center">
+  <img src="assets/logo.svg" alt="CareerAgent Logo" width="110" />
+</p>
 
-**Schema-validated multi-role AI career advisor** with strict web-search grounding, forensic CV auditing, adaptive diagnostics, time-budgeted learning roadmaps, and fact-locked CV generation.
+<h1 align="center">CareerAgent</h1>
 
-Built for reliability: every LLM output is validated against strict Pydantic v2 schemas, external job offers and certification prices are grounded verbatim in live Tavily results, and the entire workflow runs deterministically offline in mock mode with zero API keys.
+<p align="center">
+  <strong>Autonomous, UI-independent AI career advisor</strong> — schema-validated, fact-locked, and 100% configurable.<br/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+</p>
+
+---
+
+## What is CareerAgent & What Can You Do With It?
+
+**CareerAgent** is a standalone, headless multi-agent career engine (zero forced Web UI, zero vendor lock-in). You can run it from your terminal, configure it with a single JSON file, or embed it into any Python workflow or external application.
+
+### What you can do with it
+1. **Audit your existing CV forensically** (`analyze_cv`): extracts only explicitly evidenced skills with verbatim quotes—never invents experience.
+2. **Run an adaptive diagnostic** (`generate_diagnostic_questions`, `rate_skill_levels`): identifies real blockers, time/budget constraints, and verifies skill depth.
+3. **Discover realistic target roles** (`suggest_roles`): calibrated to your verified skills, weekly availability, language level, and budget.
+4. **Build a time- & budget-coherent roadmap** (`make_roadmap`): weekly hours and horizon months are mathematically checked.
+5. **Find real job openings & verify certification costs** (`find_opportunities`, `verify_certification_cost`): uses scraping-free official/ATS JSON feeds + your own custom URLs, and strips any ungrounded URLs.
+6. **Generate a fact-locked ATS CV** (`write_cv`): flags unconfirmed metrics with `(verify)` instead of fabricating employers or numbers.
+
+> **Offline by default:** Everything runs deterministically in `[MOCK]` mode with **zero API keys** so anyone can test and reproduce the full workflow immediately.
 
 ---
 
@@ -55,15 +76,28 @@ pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-### 2. Run in Safe Mock Mode (No API Keys Required)
+### 2. Run in 1 Short Command (No API Keys Required)
 
 ```bash
-career-agent-demo
-# or:
-python -W error -m career_agent.cli
+# Full career plan for a target career (offline mock mode):
+career "Data Analyst" --mock
+
+# Or with your CV (.pdf, .docx, .odt, .rtf, .html, .txt, .md), skills, and live job boards:
+career "Data Analyst" --cv my_cv.pdf --skills "Python,SQL" --live-jobs
+
+# No CV? Let the agent uncover your skills via targeted questions:
+career discover "Data Analyst" --mock
+
+# Targeted single-step shortcuts:
+career jobs "Data Analyst" --location Remote --live-jobs
+career audit my_cv.docx
+career roadmap "Analytics Engineer" --hours 10
+career cv "Data Analyst" --tone concise
+career cert "dbt Analytics Engineering Certification" --budget 250
+career demo
 ```
 
-Everything executes deterministically offline with outputs clearly marked `[MOCK]`.
+*(Without global install, replace `career` with `python -m career_agent`.)*
 
 ### 3. Run Interactive Advisor
 
@@ -80,7 +114,35 @@ Interactive mode supports:
 
 ---
 
-## Configuration & Model Routing
+## Full Customization (`career_agent.config.json`)
+
+You have complete freedom over **data retrieval URLs**, **LLM backends**, and **audit models/rules** without editing Python code. Copy [`examples/career_agent.config.example.json`](examples/career_agent.config.example.json) to `career_agent.config.json` and edit what you need:
+
+1. **Custom Data URLs (`data_sources`)**: override built-in endpoints (`remotive_url`, `arbeitnow_url`, `tavily_url`, etc.), toggle sources on/off, or add your own `custom_sources` JSON feeds with `items_path` and `field_map` (and `${ENV_VAR}` secret placeholders).
+2. **Custom LLM Backends (`models`)**:
+   - `gemini` (default when `GEMINI_API_KEY` or `GOOGLE_CLOUD_PROJECT` is set)
+   - `openai_compatible` (works with **OpenAI**, **OpenRouter**, **vLLM**, **LM Studio**, or **Ollama** via `base_url` + `api_key_env`)
+   - `mock` (offline deterministic mode)
+   - *Note:* Small local models (7B/8B) may struggle with strict nested Pydantic schemas (`RoadmapOutput`, `RoleSuggestionList`) compared to Gemini 2.5 Pro/Flash or frontier OpenAI-compatible models.
+3. **Custom Audit Models & Rules (`audits`)**: customize `allowed_cv_tones`, `max_cv_chars`, `prompt_additions` (extra audit criteria per role), or `prompt_overrides`.
+
+Save it as `career_agent.config.json` at the project root (it is auto-detected) and run:
+
+```bash
+career "Data Analyst" --mock
+```
+
+Or in Python:
+
+```python
+from career_agent.agent import CareerAgentRuntime
+
+runtime = CareerAgentRuntime(config="career_agent.config.json")
+```
+
+---
+
+## Configuration & Model Routing (`.env`)
 
 Copy `.env.example` to `.env` (loaded automatically by `career-agent` and `career-agent-demo`):
 
@@ -200,18 +262,26 @@ pytest -m best_case -v
 ## Project Structure
 
 ```text
+assets/
+  logo.svg          # CareerAgent SVG logo (graduation cap + ascending human figure)
 career_agent/
   agent.py          # CareerAgentRuntime (6-agent orchestrator + URL/price grounding)
-  ai_client.py      # Gemini / Vertex AI client, model routing, separated retries, telemetry
-  job_providers.py  # Scraping-free official & ATS JSON job providers (Remotive, Arbeitnow, GH/Lever, FT, Adzuna)
+  config.py         # Declarative JSON config (data URLs, LLM routing, audit overrides)
+  document_io.py    # Multi-format CV extractor (.pdf, .docx, .odt, .rtf, .html, .txt, .md)
+  simple_cli.py     # Short `career` CLI centered on target career (`career "Data Analyst"`)
+  __main__.py       # `python -m career_agent` entrypoint
+  ai_client.py      # Gemini / Vertex AI / OpenAI-compatible client, schema repair, mocks
+  job_providers.py  # Built-in scraping-free APIs + CustomJsonJobProvider
   search_tool.py    # Structured job routing + Tavily web search, TTL cache, transient retries
-  prompts.py        # XML-delimited specialist prompts with anti-injection rules
+  prompts.py        # XML-delimited specialist prompts + customizable audit rules
   schemas.py        # Strict Pydantic v2 output validation schemas
   surveys.py        # 10-question baseline survey with bounded integer inputs
   storage.py        # Atomic JSON profile & career plan persistence
   interactive.py    # Interactive terminal entrypoint (`career-agent`)
   cli.py            # Non-interactive demo entrypoint (`career-agent-demo`)
   models/profile.py # PostProfile, UpdateProfile, ExperienceItem, CV skill merge
+examples/
+  career_agent.config.example.json # Ready-to-edit declarative configuration template
 skills/career-agent/
   SKILL.md          # Public installable agent skill instructions
   scripts/          # Headless JSON runner & zero-dep skill installer
@@ -220,8 +290,8 @@ skills/career-agent/
 tests/              # Isolated worst / middle / best case test suite
 ```
 
-## Contributing & Security
+## Contributing, Security & License
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 - Read [SECURITY.md](SECURITY.md) for vulnerability reporting and privacy guidelines.
-- Licensed under the [MIT License](LICENSE).
+- **License:** [MIT License](LICENSE) — free to use, modify, and distribute.

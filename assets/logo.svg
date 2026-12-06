@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="CareerAgent Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#312E81" />
+      <stop offset="100%" stop-color="#0F766E" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Badge Background -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bgGrad)" />
+
+  <!-- Stylized Human Figure Ready to Climb / Ascend -->
+  <!-- Head -->
+  <circle cx="62" cy="56" r="8" fill="#F8FAFC" />
+  <!-- Torso leaning forward -->
+  <path d="M60 66 L68 82" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round" />
+  <!-- Leading Arm reaching upward -->
+  <path d="M63 70 L82 58" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" />
+  <!-- Trailing Arm for balance -->
+  <path d="M61 70 L46 78" stroke="#F8FAFC" stroke-width="5" stroke-linecap="round" />
+  <!-- Front Leg stepping up -->
+  <path d="M68 82 L81 77 L85 90" fill="none" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Back Leg pushing off -->
+  <path d="M68 82 L54 96 L48 104" fill="none" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Graduation / Defense Cap (Chapeau de soutenance) -->
+  <g transform="translate(62, 30)">
+    <!-- Mortarboard top diamond -->
+    <polygon points="0,-13 28,-2 0,9 -28,-2" fill="#F8FAFC" stroke="#312E81" stroke-width="1.5" stroke-linejoin="round" />
+    <!-- Cap skull base -->
+    <path d="M-14,3 V11 C-14,15 14,15 14,11 V3 L0,9 Z" fill="#E2E8F0" />
+    <!-- Golden Tassel -->
+    <path d="M0,-2 L22,4 V16" fill="none" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="22" cy="18" r="3" fill="#F59E0B" />
+  </g>
+</svg>
