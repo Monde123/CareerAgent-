@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
+import requests
+
+from career_agent.config import ModelRoutingConfig
 
 try:
     from google import genai
@@ -30,6 +33,8 @@ TASK_MODEL_ENV_MAP: Dict[str, Tuple[str, str]] = {
     "cv_analysis": ("LLM_MODEL_CV", "gemini-2.5-flash"),
     "cv_writer": ("LLM_MODEL_CV", "gemini-2.5-flash"),
     "diagnostic_questions": ("LLM_MODEL_DIAGNOSTIC", "gemini-2.5-flash"),
+    "skill_discovery_questions": ("LLM_MODEL_DIAGNOSTIC", "gemini-2.5-flash"),
+    "skills_from_answers": ("LLM_MODEL_CV", "gemini-2.5-flash"),
     "opportunity_summary": ("LLM_MODEL_MARKET", "gemini-2.5-flash"),
 }
 
@@ -118,35 +123,49 @@ class AIClient:
         enable_cache: bool = False,
         cache_ttl_seconds: int = 300,
         force_mock: bool = False,
+        model_routing: Optional[ModelRoutingConfig] = None,
+        session: Optional[Any] = None,
     ):
-        self.project = None if force_mock else (_clean_env(project) or _clean_env(os.getenv("GOOGLE_CLOUD_PROJECT")))
+        routing = model_routing or ModelRoutingConfig()
+        self.model_routing = routing
+        effective_force_mock = force_mock or (routing.provider == "mock")
+
+        self.project = None if effective_force_mock else (_clean_env(project) or _clean_env(os.getenv("GOOGLE_CLOUD_PROJECT")))
         self.location = _clean_env(location) or _clean_env(os.getenv("GOOGLE_CLOUD_LOCATION")) or "global"
-        self.api_key = None if force_mock else (
+        self.api_key = None if effective_force_mock else (
             _clean_env(api_key)
+            or (_clean_env(os.getenv(routing.api_key_env)) if routing.api_key_env else None)
             or _clean_env(os.getenv("GEMINI_API_KEY"))
             or _clean_env(os.getenv("GOOGLE_API_KEY"))
         )
         self._explicit_model = _clean_env(model)
-        self._default_env_model = _clean_env(os.getenv("LLM_MODEL_DEFAULT"))
+        self._default_env_model = _clean_env(routing.default_model) or _clean_env(os.getenv("LLM_MODEL_DEFAULT"))
         self.model = self._explicit_model or self._default_env_model or _clean_env(os.getenv("LLM_MODEL_ROLE_SUGGEST")) or "gemini-2.5-pro"
 
         self._sleep = sleep_fn or time.sleep
+        self._http_session = session or requests.Session()
         self.enable_cache = enable_cache
         self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
         self._cache: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
         self.stats = AICallStats()
 
-        self.client = None if force_mock else client
+        self.client = None if effective_force_mock else client
         self.provider = "mock"
         self.is_mock = True
         self.init_error: Optional[str] = None
 
-        if force_mock:
+        if effective_force_mock:
             return
         if client is not None:
             self.client = client
             self.provider = "injected"
             self.is_mock = False
+        elif routing.provider == "openai_compatible":
+            if not routing.base_url:
+                self.init_error = "models.base_url is required when provider='openai_compatible'"
+            else:
+                self.provider = "openai_compatible"
+                self.is_mock = False
         elif GENAI_AVAILABLE and self.api_key:
             try:
                 self.client = genai.Client(api_key=self.api_key)
@@ -193,6 +212,10 @@ class AIClient:
             return str(_clean_env(explicit_model))
         if self._explicit_model:
             return self._explicit_model
+        if task_type and task_type in self.model_routing.role_models:
+            configured = _clean_env(self.model_routing.role_models[task_type])
+            if configured:
+                return configured
         if task_type and task_type in TASK_MODEL_ENV_MAP:
             env_name, fallback = TASK_MODEL_ENV_MAP[task_type]
             env_override = _clean_env(os.getenv(env_name))
@@ -394,6 +417,59 @@ class AIClient:
                 )
             return json.dumps({"skills": extracted}, ensure_ascii=False, indent=2)
 
+        if task == "skills_from_answers":
+            answers_body = _extract_xml_json(prompt, "USER_ANSWERS")
+            text_blob = json.dumps(answers_body, ensure_ascii=False) if answers_body is not None else prompt
+            low_ans = text_blob.lower()
+            candidates = [
+                ("Python", "python"),
+                ("SQL", "sql"),
+                ("Excel", "excel"),
+                ("Power BI", "power bi"),
+                ("Tableau", "tableau"),
+                ("Git", "git"),
+                ("Docker", "docker"),
+                ("JavaScript", "javascript"),
+                ("TypeScript", "typescript"),
+                ("React", "react"),
+                ("Linux", "linux"),
+            ]
+            extracted = []
+            for skill_name, token in candidates:
+                if token in low_ans:
+                    extracted.append(
+                        {
+                            "skill": skill_name,
+                            "years_experience": None,
+                            "evidence": [f"[MOCK] Mention '{skill_name}' dans les réponses utilisateur"],
+                        }
+                    )
+            return json.dumps({"skills": extracted}, ensure_ascii=False, indent=2)
+
+        if task == "skill_discovery_questions":
+            m = _COUNT_QUESTIONS_RE.search(prompt)
+            count = max(1, min(int(m.group(1)), 8)) if m else 4
+            pool = [
+                {
+                    "question": "[MOCK] Quels logiciels ou outils utilises-tu le plus souvent au travail ou en projet (ex. Excel, SQL, Python, Notion) ?",
+                    "focus_area": "daily_tools",
+                },
+                {
+                    "question": "[MOCK] As-tu déjà automatisé une tâche, nettoyé des données ou créé un tableau de bord / rapport ? Avec quel outil ?",
+                    "focus_area": "data_and_reporting",
+                },
+                {
+                    "question": "[MOCK] Quel projet concret dont tu es fier(e) as-tu réalisé (même personnel ou associatif) et quelles étapes as-tu gérées ?",
+                    "focus_area": "projects_and_automation",
+                },
+                {
+                    "question": "[MOCK] Quelles langues parles-tu ou utilises-tu professionnellement, et as-tu encadré ou formé d'autres personnes ?",
+                    "focus_area": "domain_and_languages",
+                },
+            ]
+            questions = [pool[i % len(pool)] for i in range(count)]
+            return json.dumps({"questions": questions}, ensure_ascii=False, indent=2)
+
         if task == "opportunity_summary":
             return json.dumps(
                 {
@@ -466,7 +542,7 @@ class AIClient:
         started = time.perf_counter()
         self.stats.total_calls += 1
 
-        if self.client is None:
+        if self.is_mock or (self.client is None and self.provider != "openai_compatible"):
             self.stats.mock_calls += 1
             text = self._mock_response(prompt, task_type=resolved_task)
             parsed = _extract_json_object(text)
@@ -475,19 +551,29 @@ class AIClient:
                 self._cache[cache_key] = (time.monotonic(), parsed)
             return parsed
 
-        config = self._build_generate_config(timeout=timeout, output_model=response_schema)
+        config = (
+            self._build_generate_config(timeout=timeout, output_model=response_schema)
+            if self.provider != "openai_compatible"
+            else None
+        )
+        effective_timeout = max(timeout, self.model_routing.timeout_seconds) if self.provider == "openai_compatible" else timeout
         last_err: Optional[Exception] = None
 
         for attempt in range(1, max_retries + 1):
             self.stats.api_calls += 1
             try:
-                response = self.client.models.generate_content(
-                    model=resolved_model,
-                    contents=prompt,
-                    config=config,
-                )
-                self._record_usage(response)
-                parsed = _extract_json_object(getattr(response, "text", None))
+                if self.provider == "openai_compatible":
+                    parsed = self._call_openai_compatible(
+                        prompt, resolved_model, timeout=effective_timeout
+                    )
+                else:
+                    response = self.client.models.generate_content(
+                        model=resolved_model,
+                        contents=prompt,
+                        config=config,
+                    )
+                    self._record_usage(response)
+                    parsed = _extract_json_object(getattr(response, "text", None))
                 self.stats.total_latency_ms += (time.perf_counter() - started) * 1000.0
                 if self.enable_cache:
                     self._cache[cache_key] = (time.monotonic(), parsed)
@@ -505,7 +591,40 @@ class AIClient:
 
         self.stats.failures += 1
         self.stats.total_latency_ms += (time.perf_counter() - started) * 1000.0
-        raise RuntimeError(f"Gemini call failed after {max_retries} attempt(s): {last_err}") from last_err
+        raise RuntimeError(f"LLM call failed after {max_retries} attempt(s): {last_err}") from last_err
+
+    def _call_openai_compatible(self, prompt: str, model: str, *, timeout: int) -> Dict[str, Any]:
+        """Call an OpenAI-compatible /chat/completions endpoint (Ollama, OpenRouter, vLLM, OpenAI)."""
+        base = str(self.model_routing.base_url or "").rstrip("/")
+        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        resp = self._http_session.post(
+            url,
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"},
+            },
+            headers=headers,
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        choices = payload.get("choices") if isinstance(payload, dict) else None
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("OpenAI-compatible response missing choices")
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        if isinstance(usage, dict):
+            self.stats.input_tokens += int(usage.get("prompt_tokens") or 0)
+            self.stats.output_tokens += int(usage.get("completion_tokens") or 0)
+        return _extract_json_object(content)
 
     def generate_structured(
         self,

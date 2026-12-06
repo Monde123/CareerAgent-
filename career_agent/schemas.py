@@ -335,3 +335,22 @@ class DiagnosticQuestion(BaseModel):
 
 class DiagnosticQuestionSet(BaseModel):
     questions: List[DiagnosticQuestion] = Field(..., min_length=1)
+
+
+class SkillDiscoveryQuestion(BaseModel):
+    question: str
+    focus_area: str
+
+    @field_validator("question")
+    @classmethod
+    def _non_empty_discovery_question(cls, v: str) -> str:
+        return _require_non_empty_str(v, field_name="question", min_len=8)
+
+    @field_validator("focus_area")
+    @classmethod
+    def _non_empty_focus_area(cls, v: str) -> str:
+        return _require_non_empty_str(v, field_name="focus_area", min_len=2)
+
+
+class SkillDiscoveryQuestionSet(BaseModel):
+    questions: List[SkillDiscoveryQuestion] = Field(..., min_length=1, max_length=8)

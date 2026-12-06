@@ -11,13 +11,15 @@ Coordinates 6 specialized, schema-validated roles:
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
 from career_agent import prompts
 from career_agent.ai_client import AIClient
+from career_agent.config import CareerAgentConfig
 from career_agent.models.profile import PostProfile
 from career_agent.schemas import (
     CertificationCostCheck,
@@ -26,6 +28,7 @@ from career_agent.schemas import (
     OpportunitiesSummary,
     RoadmapOutput,
     RoleSuggestionList,
+    SkillDiscoveryQuestionSet,
     SkillsExtraction,
 )
 from career_agent.search_tool import WebSearchTool
@@ -139,9 +142,15 @@ def _extract_grounded_price(results: List[Dict[str, Any]]) -> Tuple[bool, Option
 
 
 class CareerAgentRuntime:
-    def __init__(self, ai: Optional[AIClient] = None, search: Optional[WebSearchTool] = None):
-        self.ai = ai or AIClient()
-        self.search = search or WebSearchTool()
+    def __init__(
+        self,
+        ai: Optional[AIClient] = None,
+        search: Optional[WebSearchTool] = None,
+        config: Optional[Union[CareerAgentConfig, Dict[str, Any], str, Path]] = None,
+    ):
+        self.config = CareerAgentConfig.from_optional(config)
+        self.ai = ai or AIClient(model_routing=self.config.models)
+        self.search = search or WebSearchTool(data_sources=self.config.data_sources)
 
     def _validate_profile(self, profile: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(profile, dict):
@@ -157,7 +166,11 @@ class CareerAgentRuntime:
         if not isinstance(num_questions, int) or num_questions < 1 or num_questions > 10:
             raise ValueError("num_questions must be an integer between 1 and 10")
         validated_profile = self._validate_profile(profile)
-        prompt = prompts.build_diagnostic_questions_prompt(validated_profile, num_questions)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_diagnostic_questions_prompt(validated_profile, num_questions),
+            "diagnostic_questions",
+            audit_config=self.config.audits,
+        )
         result = self.ai.generate_structured(
             prompt, DiagnosticQuestionSet, task_type="diagnostic_questions"
         )
@@ -206,8 +219,9 @@ class CareerAgentRuntime:
         return levels
 
     # ---- 2. Forensic CV Analysis ----
-    def analyze_cv(self, cv_text: str, *, max_chars: int = 50_000) -> List[Dict[str, Any]]:
+    def analyze_cv(self, cv_text: str, *, max_chars: Optional[int] = None) -> List[Dict[str, Any]]:
         """Extract strictly evidenced skills from a CV text with binary & size guards."""
+        effective_max = max_chars if max_chars is not None else self.config.audits.max_cv_chars
         if not isinstance(cv_text, str) or not cv_text.strip():
             raise ValueError("cv_text est vide : rien à analyser.")
         stripped = cv_text.strip()
@@ -216,12 +230,16 @@ class CareerAgentRuntime:
                 "cv_text semble être un fichier binaire/PDF brut. "
                 "Extrais d'abord le texte en clair avant l'analyse."
             )
-        if len(stripped) > max_chars:
+        if len(stripped) > effective_max:
             raise ValueError(
-                f"cv_text dépasse la limite de {max_chars} caractères ({len(stripped)} reçus)."
+                f"cv_text dépasse la limite de {effective_max} caractères ({len(stripped)} reçus)."
             )
 
-        prompt = prompts.build_cv_analysis_prompt(stripped)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_cv_analysis_prompt(stripped),
+            "cv_analysis",
+            audit_config=self.config.audits,
+        )
         result = self.ai.generate_structured(prompt, SkillsExtraction, task_type="cv_analysis")
 
         deduped: Dict[str, Dict[str, Any]] = {}
@@ -248,12 +266,59 @@ class CareerAgentRuntime:
         enriched = validated.merge_cv_skills(extracted)
         return enriched.model_dump(), extracted
 
+    def generate_skill_discovery_questions(
+        self,
+        profile: Dict[str, Any],
+        target_career: Optional[str] = None,
+        num_questions: int = 4,
+    ) -> List[Dict[str, str]]:
+        """Generate targeted questions to uncover skills when the user has no CV."""
+        if not isinstance(num_questions, int) or num_questions < 1 or num_questions > 8:
+            raise ValueError("num_questions must be an integer between 1 and 8")
+        validated_profile = self._validate_profile(profile)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_skill_discovery_questions_prompt(
+                validated_profile, target_career=target_career, num_questions=num_questions
+            ),
+            "skill_discovery_questions",
+            audit_config=self.config.audits,
+        )
+        result = self.ai.generate_structured(
+            prompt, SkillDiscoveryQuestionSet, task_type="skill_discovery_questions"
+        )
+        return [q.model_dump() for q in result.questions[:num_questions]]
+
+    def discover_skills_from_answers(
+        self,
+        profile: Dict[str, Any],
+        qa_pairs: List[Dict[str, str]],
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        """Extract fact-locked skills from user Q&A answers and merge into a copy of profile."""
+        if not qa_pairs:
+            raise ValueError("qa_pairs cannot be empty")
+        validated = PostProfile.model_validate(profile)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_skills_from_answers_prompt(qa_pairs, validated.model_dump()),
+            "skills_from_answers",
+            audit_config=self.config.audits,
+        )
+        result = self.ai.generate_structured(
+            prompt, SkillsExtraction, task_type="skills_from_answers"
+        )
+        extracted = [item.model_dump() for item in result.skills]
+        enriched = validated.merge_cv_skills(extracted)
+        return enriched.model_dump(), extracted
+
     # ---- 3. Career Role Suggestions ----
     def suggest_roles(self, profile: Dict[str, Any], num_roles: int = 2) -> List[Dict[str, Any]]:
         if not isinstance(num_roles, int) or num_roles < 1 or num_roles > 5:
             raise ValueError("num_roles must be an integer between 1 and 5")
         validated_profile = self._validate_profile(profile)
-        prompt = prompts.build_role_suggestion_prompt(validated_profile, num_roles)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_role_suggestion_prompt(validated_profile, num_roles),
+            "role_suggestion",
+            audit_config=self.config.audits,
+        )
         result = self.ai.generate_structured(
             prompt, RoleSuggestionList, task_type="role_suggestion"
         )
@@ -286,8 +351,12 @@ class CareerAgentRuntime:
         if not isinstance(horizon_months, int) or horizon_months < 1 or horizon_months > 60:
             raise ValueError("horizon_months must be an integer between 1 and 60")
 
-        prompt = prompts.build_roadmap_prompt(
-            validated_profile, clean_role, hours_per_week, horizon_months
+        prompt = prompts.apply_audit_customization(
+            prompts.build_roadmap_prompt(
+                validated_profile, clean_role, hours_per_week, horizon_months
+            ),
+            "roadmap",
+            audit_config=self.config.audits,
         )
         result = self.ai.generate_structured(prompt, RoadmapOutput, task_type="roadmap")
         roadmap_dict = result.roadmap.model_dump()
@@ -348,7 +417,11 @@ class CareerAgentRuntime:
                 "status": "mock" if search_resp.is_mock else "empty",
             }
 
-        prompt = prompts.build_opportunity_summary_prompt(clean_role, search_resp.results)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_opportunity_summary_prompt(clean_role, search_resp.results),
+            "opportunity_summary",
+            audit_config=self.config.audits,
+        )
         result = self.ai.generate_structured(
             prompt, OpportunitiesSummary, task_type="opportunity_summary"
         )
@@ -491,10 +564,15 @@ class CareerAgentRuntime:
         validated_profile = self._validate_profile(profile)
         clean_role = _require_non_empty(selected_role, "selected_role")
         clean_tone = _require_non_empty(tone, "tone").lower()
-        if clean_tone not in ALLOWED_CV_TONES:
-            raise ValueError(f"tone must be one of {sorted(ALLOWED_CV_TONES)}, got {tone!r}")
+        allowed_tones = set(self.config.audits.allowed_cv_tones) or ALLOWED_CV_TONES
+        if clean_tone not in allowed_tones:
+            raise ValueError(f"tone must be one of {sorted(allowed_tones)}, got {tone!r}")
 
-        prompt = prompts.build_cv_prompt(validated_profile, clean_role, clean_tone)
+        prompt = prompts.apply_audit_customization(
+            prompts.build_cv_prompt(validated_profile, clean_role, clean_tone),
+            "cv_writer",
+            audit_config=self.config.audits,
+        )
         result = self.ai.generate_structured(prompt, CVOutput, task_type="cv_writer")
         return result.model_dump()
 
